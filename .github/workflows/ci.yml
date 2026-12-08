@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  build_and_verify:
+    name: Build and verify (ROS 2 Jazzy)
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base-noble
+
+    steps:
+      - name: Configure apt mirrors and install system dependencies
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -eo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          cat >/etc/apt/apt.conf.d/99-ci-acquire <<'EOF'
+          Acquire::Retries "2";
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          Acquire::Languages "none";
+          Acquire::IndexTargets::deb::DEP-11::DefaultEnabled "false";
+          APT::Install-Recommends "false";
+          APT::Install-Suggests "false";
+          EOF
+
+          mirrors_file=/etc/apt/ci-ubuntu-mirrors.txt
+          printf '%s\n' \
+            $'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1' \
+            $'http://archive.ubuntu.com/ubuntu/\tpriority:2' \
+            $'http://security.ubuntu.com/ubuntu/\tpriority:3' \
+            > "$mirrors_file"
+
+          rewrite_ubuntu_mirrors() {
+            local f="$1"
+            [[ -f "$f" ]] || return 0
+            sed -E -i \
+              -e 's#https?://(archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/ci-ubuntu-mirrors.txt#g' \
+              "$f"
+          }
+          rewrite_ubuntu_mirrors /etc/apt/sources.list
+          shopt -s nullglob
+          for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            rewrite_ubuntu_mirrors "$f"
+          done
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            python3-colcon-common-extensions \
+            python3-numpy \
+            python3-yaml \
+            ros-jazzy-ament-cmake \
+            ros-jazzy-ament-cmake-python \
+            ros-jazzy-controller-manager \
+            ros-jazzy-controller-manager-msgs \
+            ros-jazzy-forward-command-controller \
+            ros-jazzy-hardware-interface \
+            ros-jazzy-joint-state-broadcaster \
+            ros-jazzy-pluginlib \
+            ros-jazzy-rclcpp \
+            ros-jazzy-rclcpp-lifecycle \
+            ros-jazzy-rosgraph-msgs
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Build motrix_ros2_control
+        shell: bash
+        run: |
+          set -eo pipefail
+          set +u
+          source /opt/ros/jazzy/setup.bash
+          set -u
+
+          ws="${RUNNER_TEMP}/ws"
+          rm -rf "$ws"
+          mkdir -p "${ws}/src"
+          ln -s "${GITHUB_WORKSPACE}" "${ws}/src/motrix_ros2_control"
+
+          cd "$ws"
+          colcon build \
+            --packages-select motrix_ros2_control \
+            --event-handlers console_direct+ \
+            --cmake-args -DBUILD_TESTING=OFF
+
+      - name: Verify Python and CMake discovery
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 -m py_compile motrix_ros2_control/*.py scripts/motrix_emit_control
+
+          ws="${RUNNER_TEMP}/ws"
+          set +u
+          source /opt/ros/jazzy/setup.bash
+          source "${ws}/install/setup.bash"
+          set -u
+
+          python3 -c '
+          from ament_index_python.packages import get_package_share_directory
+          import motrix_ros2_control
+
+          print("share:", get_package_share_directory("motrix_ros2_control"))
+          mgr = motrix_ros2_control.MotrixControlManager()
+          assert not mgr.is_ready()
+          print("MotrixControlManager ctypes check OK")
+          '
+
+          check_dir="${RUNNER_TEMP}/downstream_check"
+          rm -rf "$check_dir"
+          mkdir -p "$check_dir"
+          cat > "${check_dir}/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(motrix_ros2_control_downstream_check CXX)
+          find_package(motrix_ros2_control REQUIRED)
+          EOF
+          cmake -S "$check_dir" -B "${check_dir}/build"

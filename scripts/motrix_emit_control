@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Thin wrapper so `ros2 run motrix_ros2_control motrix_emit_control` works.
+exec python3 -m motrix_ros2_control.emit_control "$@"

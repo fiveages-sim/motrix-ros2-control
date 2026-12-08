@@ -1,0 +1,7 @@
+<library path="motrix_ros2_control">
+  <class name="motrix_ros2_control/MotrixSystem"
+         type="motrix_ros2_control::MotrixSystem"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>MotrixSim in-process hardware interface driven by registered joint buffers.</description>
+  </class>
+</library>
