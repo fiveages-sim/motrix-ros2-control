@@ -96,7 +96,8 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          python3 -m py_compile motrix_ros2_control/*.py scripts/motrix_emit_control
+          python3 -m py_compile motrix_ros2_control/*.py
+          bash -n scripts/motrix_emit_control
 
           ws="${RUNNER_TEMP}/ws"
           set +u
